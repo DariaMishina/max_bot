@@ -175,24 +175,42 @@ async def generate(payload, cards, history=None):
     return await call_deepseek([{'role': 'user', 'content': prompt}], system, format_output=False)
 
 
+async def _note_last_free_reading(user_id):
+    """Start the purchase series at the moment the last free reading is spent."""
+    from main.database import mark_paywall_reached
+    try:
+        await mark_paywall_reached(user_id)
+    except Exception:
+        logging.exception('Could not mark paywall for user %s', user_id)
+        return
+    try:
+        from main.conversions import save_paywall_conversion
+        await save_paywall_conversion(user_id=user_id, paywall_source='last_free_divination')
+    except Exception:
+        logging.exception('Could not record last free reading for user %s', user_id)
+
+
 async def _deliver_to_chat(completed, cards):
     """Put a finished chat reading into the dialog the question came from."""
     from main.botdef import bot
+    from handlers.divination import _build_free_divinations_hint
     from keyboards.main_menu import make_back_to_menu_kb
+    from keyboards.pay import make_payment_kb
     from main.outbound_messages import choose_reply_target
     from main.send_errors import is_invalid_reply_error
     from main.webapp_chat_format import chat_message_chunks
 
-    uid, reading_id, payload, answer = completed
+    uid, reading_id, payload, answer, free_remaining_after = completed
     title = 'Уточнение' if payload['kind'] == 'followup' else 'Ваш расклад'
     text = f"{title}\n\n{payload['question']}\n\n{answer}"
     chunks = chat_message_chunks(text, [position for positions in THEMES.values() for position in positions])
+    last_free = free_remaining_after == 0
+    hint = _build_free_divinations_hint(0, was_free=True) if last_free else ''
     reply_to = None
     try:
         reply_to = (await choose_reply_target(uid, 'reading')).message_id
     except Exception:
         logging.exception('Reply target unavailable for user %s', uid)
-    keyboard = make_back_to_menu_kb()
     if payload['kind'] == 'tarot' and cards:
         from handlers.tarot_cards import send_card_images
         try:
@@ -200,14 +218,17 @@ async def _deliver_to_chat(completed, cards):
         except Exception:
             logging.exception('Card images not delivered; text result remains available')
     try:
-        for chunk in chunks:
+        for index, chunk in enumerate(chunks):
+            is_last = index == len(chunks) - 1
+            body = chunk + hint if is_last else chunk
+            keyboard = make_payment_kb() if is_last and last_free else make_back_to_menu_kb()
             try:
-                await bot.send_message(chunk, user_id=uid, keyboard=keyboard, format='html', reply_to=reply_to)
+                await bot.send_message(body, user_id=uid, keyboard=keyboard, format='html', reply_to=reply_to)
             except Exception as exc:
                 if not reply_to or not is_invalid_reply_error(exc):
                     raise
                 reply_to = None
-                await bot.send_message(chunk, user_id=uid, keyboard=keyboard, format='html')
+                await bot.send_message(body, user_id=uid, keyboard=keyboard, format='html')
         logging.info('Reading delivered to chat for user %s reading %s', uid, reading_id)
     except Exception:
         logging.exception('Reading saved; MAX delivery unavailable for user %s reading %s', uid, reading_id)
@@ -224,6 +245,7 @@ async def perform(operation_id):
     pool = await Database.get_pool()
     completed = None
     cards = None
+    free_remaining_after = None
     try:
         async with pool.acquire() as conn, conn.transaction():
             op = await conn.fetchrow(f"SELECT * FROM {table('webapp_operations')} WHERE id=$1 FOR UPDATE SKIP LOCKED", operation_id)
@@ -269,6 +291,8 @@ async def perform(operation_id):
                     'Ицзин' if payload['kind'] == 'iching' else 'Таро', payload['question'], json.dumps(cards), answer, use == 'free', payload['theme'])
                 debit = {'free': 'free_divinations_remaining=free_divinations_remaining-1,', 'paid': 'paid_divinations_remaining=paid_divinations_remaining-1,', 'unlimited': ''}[use]
                 await conn.execute(f"UPDATE {table('user_balances')} SET {debit} total_divinations_used=total_divinations_used+1,updated_at=now() WHERE user_id=$1", uid)
+                if use == 'free':
+                    free_remaining_after = int(balance['free_divinations_remaining'] or 0) - 1
                 if payload.get('delivery') == 'chat':
                     await conn.execute(f"DELETE FROM {table('pending_questions')} WHERE user_id=$1 AND question=$2", uid, payload['question'])
                 # Shared persisted follow-up pointer, compatible with the chat router.
@@ -281,13 +305,15 @@ async def perform(operation_id):
                     is_free=EXCLUDED.is_free,original_interpretation=EXCLUDED.original_interpretation,
                     follow_up_count=0,created_at=now()''', uid, result_id, context, use == 'free', answer)
             await conn.execute(f"UPDATE {table('webapp_operations')} SET status='completed',result_id=$2,completed_at=now() WHERE id=$1", operation_id, result_id)
-            completed = (uid, result_id, payload, answer)
+            completed = (uid, result_id, payload, answer, free_remaining_after)
     except asyncio.CancelledError:
         raise  # Transaction rolled back; queued operation will resume after restart.
     except Exception as error:
         message = str(error) if isinstance(error, ServiceError) else 'Не удалось получить ответ. Расклад не списан; попробуйте снова.'
         logging.exception('WebApp operation failed: %s', operation_id)
         await Database.execute_query(f"UPDATE {table('webapp_operations')} SET status='failed',error=$2,completed_at=now() WHERE id=$1 AND status='queued'", operation_id, message)
+    if completed and completed[4] == 0:
+        await _note_last_free_reading(completed[0])
     if completed and completed[2].get('delivery') == 'chat' and os.getenv('WEBAPP_DEMO') != 'true':
         # The reading is already committed. Deliver it into the same dialog as the question.
         await _deliver_to_chat(completed, cards)
@@ -319,6 +345,19 @@ async def reading(user_id, reading_id):
     result['followups'] = [dict(r) for r in await Database.fetch_all(f"SELECT question,answer,created_at FROM {table('webapp_followups')} WHERE reading_id=$1 ORDER BY id", result['id'])]
     result['remaining'] = max(0, (2 if result['is_free'] else 5) - len(result['followups']))
     result['positions'] = THEMES.get(result['webapp_theme'], THEMES['timeline'])
+    from main.database import get_user_balance
+    balance = await get_user_balance(user_id)
+    latest = await Database.fetch_one(f"SELECT MAX(id) AS id FROM {table('divinations')} WHERE user_id=$1", user_id)
+    unlimited = balance and balance['unlimited_until'] and balance['unlimited_until'] > datetime.now()
+    result['last_free'] = bool(
+        result['is_free']
+        and balance
+        and balance['free_divinations_remaining'] == 0
+        and not balance['paid_divinations_remaining']
+        and not unlimited
+        and latest
+        and latest['id'] == result['id']
+    )
     return result
 
 

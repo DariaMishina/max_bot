@@ -213,6 +213,50 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await service.perform(op['id'])
         self.assertEqual((await service.operation(self.uid,op['id']))['status'],'completed')
 
+    async def test_last_free_reading_starts_purchase_series(self):
+        from main.botdef import bot
+        await Database.execute_query('UPDATE max_user_balances SET free_divinations_remaining=2 WHERE user_id=$1', self.uid)
+        earlier = await self.complete()
+        self.assertFalse(earlier['last_free'])
+        self.assertIsNone((await Database.fetch_one('SELECT paywall_reached_at FROM max_users WHERE user_id=$1', self.uid))['paywall_reached_at'])
+
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Общее толкование\n\nКороткий ответ.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as send, \
+             patch('handlers.tarot_cards.send_card_images', AsyncMock()):
+            reading = await self.complete(source='chat')
+        self.assertEqual((await get_user_balance(self.uid))['free_divinations_remaining'], 0)
+        self.assertTrue(reading['last_free'])
+        self.assertFalse((await service.reading(self.uid, earlier['id']))['last_free'])
+        self.assertIsNotNone((await Database.fetch_one('SELECT paywall_reached_at FROM max_users WHERE user_id=$1', self.uid))['paywall_reached_at'])
+        self.assertIn('Это был последний бесплатный расклад', send.call_args.args[0])
+        payloads = [button.payload for row in send.call_args.kwargs['keyboard'].buttons for button in row]
+        self.assertIn('pay_3_spreads', payloads)
+        source = await Database.fetch_one(
+            "SELECT metadata->>'paywall_source' AS source FROM max_conversions WHERE user_id=$1",
+            self.uid,
+        )
+        self.assertEqual(source['source'], 'last_free_divination')
+
+        send.reset_mock()
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Уточнение без нового списания.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as followup_send, \
+             patch('handlers.tarot_cards.send_card_images', AsyncMock()):
+            await self.complete({'kind': 'followup', 'reading_id': reading['id'], 'question': 'Что делать дальше?'}, source='chat')
+        self.assertNotIn('Это был последний бесплатный расклад', followup_send.call_args.args[0])
+
+    async def test_last_free_reading_in_webapp_marks_paywall_without_chat(self):
+        from main.botdef import bot
+        await Database.execute_query('UPDATE max_user_balances SET free_divinations_remaining=1 WHERE user_id=$1', self.uid)
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Общее толкование\n\nОтвет в приложении.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as send:
+            reading = await self.complete()
+        send.assert_not_awaited()
+        self.assertTrue(reading['last_free'])
+        self.assertIsNotNone((await Database.fetch_one('SELECT paywall_reached_at FROM max_users WHERE user_id=$1', self.uid))['paywall_reached_at'])
+
     async def test_insufficient_balance(self):
         await Database.execute_query('UPDATE max_user_balances SET free_divinations_remaining=0 WHERE user_id=$1',self.uid)
         op=await service.submit(self.uid,uuid.uuid4(),self.payload)
