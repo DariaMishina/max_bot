@@ -192,7 +192,31 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(created.status,200,await created.text())
             checked=await self.client.get('/api/webapp/payments/'+payment_id,headers=headers(self.uid))
             self.assertEqual(checked.status,200,await checked.text())
-            self.assertEqual((await checked.json())['status'],'succeeded')
+            body = await checked.json()
+            self.assertEqual(body['status'],'succeeded')
+            self.assertFalse(body['unlimited_offer'])
+
+    async def test_second_spread_purchase_returns_unlimited_offer(self):
+        created_user = await self.client.get('/api/webapp/me', headers=headers(self.uid))
+        self.assertEqual(created_user.status, 200, await created_user.text())
+        await Database.execute_query(
+            '''INSERT INTO max_payments
+               (payment_id, user_id, package_id, amount, amount_rub, status, created_at, updated_at, completed_at)
+               VALUES ($1, $2, '10_spreads', 17900, 179, 'succeeded', NOW(), NOW(), NOW())''',
+            str(uuid.uuid4()), self.uid,
+        )
+        payment_id = str(uuid.uuid4())
+        request_id = str(uuid.uuid4())
+        payload = {'request_id': request_id, 'package': '3_spreads', 'email': 'test@example.com'}
+        provider = {'id': payment_id, 'test': True, 'confirmation': {'confirmation_url': 'https://yookassa.ru/test'},
+            'metadata': {'user_id': str(self.uid), 'package_id': '3_spreads'},
+            'amount': {'value': '99.00', 'currency': 'RUB'}, 'status': 'succeeded'}
+        with patch.object(config, 'yookassa_shop_id', SecretStr('test-shop')), patch.object(config, 'yookassa_secret_key', SecretStr('test_secret')), patch('handlers.pay.create_yookassa_payment', AsyncMock(return_value=provider)), patch('handlers.pay.check_payment_status', AsyncMock(return_value=provider)):
+            created = await self.client.post('/api/webapp/payments', headers=headers(self.uid), json=payload)
+            self.assertEqual(created.status, 200, await created.text())
+            checked = await self.client.get('/api/webapp/payments/' + payment_id, headers=headers(self.uid))
+            self.assertEqual(checked.status, 200, await checked.text())
+            self.assertTrue((await checked.json())['unlimited_offer'])
 
     async def test_payment_wrong_amount_not_credited(self):
         from main.database import create_payment

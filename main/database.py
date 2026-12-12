@@ -474,6 +474,23 @@ async def update_payment_status(
         return False
 
 
+SPREAD_PACKAGE_IDS = ('3_spreads', '10_spreads', '20_spreads', '30_spreads')
+
+
+async def count_recent_spread_purchases(user_id: int, days: int = 30) -> int:
+    """Оплаченные пакеты раскладов за последние days дней. Консультации и безлимит не считаются."""
+    payments_table = get_table_name("payments")
+    query = f"""
+        SELECT COUNT(*)
+        FROM {payments_table}
+        WHERE user_id = $1
+          AND status = 'succeeded'
+          AND package_id = ANY($2::varchar[])
+          AND COALESCE(completed_at, created_at) >= NOW() - ($3 * INTERVAL '1 day')
+    """
+    return int(await Database.fetchval(query, user_id, list(SPREAD_PACKAGE_IDS), days) or 0)
+
+
 async def process_successful_payment(payment_id: str, yookassa_metadata: Optional[Dict[str, Any]] = None) -> bool:
     """
     Обработать успешный платеж (идемпотентно):

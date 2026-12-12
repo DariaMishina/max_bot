@@ -50,6 +50,14 @@ def make_packages_kb() -> buttons.KeyboardBuilder:
     return kb
 
 
+def make_unlimited_offer_kb() -> buttons.KeyboardBuilder:
+    """Кнопка покупки безлимита без остальных пакетов."""
+    kb = buttons.KeyboardBuilder()
+    kb.row(buttons.CallbackButton("👑 Безлимит на месяц — 599₽", "pay_unlimited"))
+    kb.row(buttons.CallbackButton("◀ В меню", "back_to_menu"))
+    return kb
+
+
 def make_email_confirmation_kb() -> buttons.KeyboardBuilder:
     """
     Создаёт клавиатуру для подтверждения email

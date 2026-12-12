@@ -246,6 +246,7 @@ async def perform(operation_id):
     completed = None
     cards = None
     free_remaining_after = None
+    two_readings_left = False
     try:
         async with pool.acquire() as conn, conn.transaction():
             op = await conn.fetchrow(f"SELECT * FROM {table('webapp_operations')} WHERE id=$1 FOR UPDATE SKIP LOCKED", operation_id)
@@ -293,6 +294,8 @@ async def perform(operation_id):
                 await conn.execute(f"UPDATE {table('user_balances')} SET {debit} total_divinations_used=total_divinations_used+1,updated_at=now() WHERE user_id=$1", uid)
                 if use == 'free':
                     free_remaining_after = int(balance['free_divinations_remaining'] or 0) - 1
+                elif use == 'paid' and int(balance['paid_divinations_remaining'] or 0) - 1 == 2:
+                    two_readings_left = True
                 if payload.get('delivery') == 'chat':
                     await conn.execute(f"DELETE FROM {table('pending_questions')} WHERE user_id=$1 AND question=$2", uid, payload['question'])
                 # Shared persisted follow-up pointer, compatible with the chat router.
@@ -307,8 +310,10 @@ async def perform(operation_id):
             await conn.execute(f"UPDATE {table('webapp_operations')} SET status='completed',result_id=$2,completed_at=now() WHERE id=$1", operation_id, result_id)
             completed = (uid, result_id, payload, answer, free_remaining_after)
     except asyncio.CancelledError:
+        two_readings_left = False
         raise  # Transaction rolled back; queued operation will resume after restart.
     except Exception as error:
+        two_readings_left = False
         message = str(error) if isinstance(error, ServiceError) else 'Не удалось получить ответ. Расклад не списан; попробуйте снова.'
         logging.exception('WebApp operation failed: %s', operation_id)
         await Database.execute_query(f"UPDATE {table('webapp_operations')} SET status='failed',error=$2,completed_at=now() WHERE id=$1 AND status='queued'", operation_id, message)
@@ -317,6 +322,9 @@ async def perform(operation_id):
     if completed and completed[2].get('delivery') == 'chat' and os.getenv('WEBAPP_DEMO') != 'true':
         # The reading is already committed. Deliver it into the same dialog as the question.
         await _deliver_to_chat(completed, cards)
+    if completed and two_readings_left and os.getenv('WEBAPP_DEMO') != 'true':
+        from handlers.pay import notify_two_readings_left
+        await notify_two_readings_left(completed[0])
 
 
 async def worker():

@@ -739,6 +739,10 @@ async function checkPayment() {
     if (value.contact) {
       $("#checkout").innerHTML =
         `<a class="primary wide" href="${e(value.contact)}" target="_blank" rel="noopener">Написать тарологу</a>`;
+    } else if (value.unlimited_offer) {
+      $("#checkout").innerHTML =
+        `<section class="section"><p>За 30 дней это уже не первая покупка пакета. Безлимит на месяц — 599 ₽: можно гадать сколько угодно.</p><button id="buy-unlimited" class="primary wide">Безлимит на месяц — 599 ₽</button><a class="secondary wide" href="#spread">Продолжить гадать</a></section>`;
+      bind("#buy-unlimited", () => checkout("unlimited"));
     } else go("spread");
   } else
     notify(

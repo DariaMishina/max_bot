@@ -318,3 +318,65 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         result=await self.complete({'question':'Как мне сделать выбор?', 'mode':'own','cards':ids,'theme':'choice'})
         self.assertEqual(result['selected_cards'],ids)
         self.assertEqual(result['positions'],service.THEMES['choice'])
+
+    async def _insert_payment(self, package, days_ago, status='succeeded'):
+        await Database.execute_query(
+            '''INSERT INTO max_payments
+               (payment_id, user_id, package_id, amount, amount_rub, status, created_at, updated_at, completed_at)
+               VALUES ($1, $2, $3, 9900, 99, $4, NOW() - ($5 * INTERVAL '1 day'), NOW(), NOW() - ($5 * INTERVAL '1 day'))''',
+            str(uuid.uuid4()), self.uid, package, status, days_ago,
+        )
+
+    async def test_second_spread_purchase_within_30_days_offers_unlimited(self):
+        from handlers.pay import spread_pack_success
+        text, keyboard = await spread_pack_success(self.uid, 'Оплата прошла.')
+        self.assertEqual(text, 'Оплата прошла.')
+        await self._insert_payment('3_spreads', 10)
+        await self._insert_payment('consult_basic', 1)
+        await self._insert_payment('unlimited', 1)
+        await self._insert_payment('10_spreads', 40)
+        await self._insert_payment('20_spreads', 1, status='pending')
+        text, keyboard = await spread_pack_success(self.uid, 'Оплата прошла.')
+        self.assertEqual(text, 'Оплата прошла.')
+        await self._insert_payment('30_spreads', 0)
+        text, keyboard = await spread_pack_success(self.uid, 'Оплата прошла.')
+        self.assertIn('не первая покупка пакета', text)
+        self.assertNotIn('зач', text.lower())
+        payloads = [button.payload for row in keyboard.buttons for button in row]
+        self.assertEqual(payloads, ['pay_unlimited', 'back_to_menu'])
+
+    async def test_two_paid_readings_left_sends_separate_unlimited_offer(self):
+        from main.botdef import bot
+        await Database.execute_query(
+            'UPDATE max_user_balances SET free_divinations_remaining=0, paid_divinations_remaining=4, unlimited_until=NULL WHERE user_id=$1',
+            self.uid,
+        )
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Общее толкование\n\nОтвет.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as send:
+            await self.complete()
+        send.assert_not_awaited()
+        self.assertEqual((await get_user_balance(self.uid))['paid_divinations_remaining'], 3)
+
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Общее толкование\n\nОтвет.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as send:
+            reading = await self.complete()
+        self.assertEqual((await get_user_balance(self.uid))['paid_divinations_remaining'], 2)
+        self.assertIn('осталось <b>2 расклада</b>', send.call_args.args[0])
+        self.assertNotIn('зач', send.call_args.args[0].lower())
+        payloads = [button.payload for row in send.call_args.kwargs['keyboard'].buttons for button in row]
+        self.assertEqual(payloads, ['pay_unlimited', 'back_to_menu'])
+
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Уточнение без нового списания.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as followup_send:
+            await self.complete({'kind': 'followup', 'reading_id': reading['id'], 'question': 'Что делать дальше?'})
+        followup_send.assert_not_awaited()
+
+        with patch.dict(os.environ, WEBAPP_DEMO='false'), \
+             patch.object(service, 'generate', AsyncMock(return_value='Общее толкование\n\nЕщё ответ.')), \
+             patch.object(bot, 'send_message', AsyncMock()) as again:
+            await self.complete()
+        again.assert_not_awaited()
+        self.assertEqual((await get_user_balance(self.uid))['paid_divinations_remaining'], 1)

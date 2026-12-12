@@ -288,7 +288,15 @@ async def payment_status(request):
     if data['status'] == 'succeeded':
         if not await process_successful_payment(row['payment_id']):
             raise service.ServiceError('Платёж подтверждён, повторите проверку начисления.', 503)
-    return response({'status': data['status'], 'contact': config.tarologist_profile_url if data['status'] == 'succeeded' and row['package_id'].startswith('consult_') else None})
+    from main.database import SPREAD_PACKAGE_IDS, count_recent_spread_purchases
+    unlimited_offer = False
+    if data['status'] == 'succeeded' and row['package_id'] in SPREAD_PACKAGE_IDS:
+        unlimited_offer = await count_recent_spread_purchases(uid(request)) >= 2
+    return response({
+        'status': data['status'],
+        'contact': config.tarologist_profile_url if data['status'] == 'succeeded' and row['package_id'].startswith('consult_') else None,
+        'unlimited_offer': unlimited_offer,
+    })
 
 
 async def index(request):

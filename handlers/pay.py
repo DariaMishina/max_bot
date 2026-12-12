@@ -21,14 +21,14 @@ import time
 import aiomax
 from aiomax import fsm, buttons
 
-from keyboards.pay import make_payment_kb, make_email_confirmation_kb
+from keyboards.pay import make_payment_kb, make_email_confirmation_kb, make_unlimited_offer_kb
 from keyboards.main_menu import make_main_menu, make_back_to_menu_kb
 from main.botdef import bot
 from main.config_reader import config
 from main.database import (
     create_payment, process_successful_payment as db_process_successful_payment,
     update_payment_status, update_user_email, get_user_email, get_latest_pending_payment,
-    capture_payment_reply_context,
+    capture_payment_reply_context, count_recent_spread_purchases, SPREAD_PACKAGE_IDS,
 )
 from main.conversions import save_conversion, save_paywall_conversion
 from main.metrika_mp import send_conversion_event
@@ -67,6 +67,43 @@ def is_consultation_package(package: dict) -> bool:
     if not package:
         return False
     return package.get('type') == 'consultation' or package.get('id') in CONSULTATION_PACKAGE_IDS
+
+
+UNLIMITED_AFTER_SECOND_PACK = (
+    "\n\n👑 <b>Безлимит на месяц — 599₽</b>\n"
+    "За 30 дней это уже не первая покупка пакета. "
+    "С безлимитом можно гадать сколько угодно."
+)
+
+TWO_READINGS_LEFT_TEXT = (
+    "В пакете осталось <b>2 расклада</b>.\n\n"
+    "Если хочешь гадать без счёта — безлимит на месяц, 599₽."
+)
+
+
+async def spread_pack_success(user_id: int, text: str):
+    """К подтверждению пакета раскладов добавляет предложение безлимита со второй покупки за 30 дней."""
+    try:
+        repeat_buyer = await count_recent_spread_purchases(user_id) >= 2
+    except Exception as e:
+        logging.error(f"Error counting recent spread purchases: {e}", exc_info=True)
+        repeat_buyer = False
+    if repeat_buyer:
+        return text + UNLIMITED_AFTER_SECOND_PACK, make_unlimited_offer_kb()
+    return text, make_back_to_menu_kb()
+
+
+async def notify_two_readings_left(user_id: int) -> None:
+    """Отдельное сообщение, когда в оплаченном пакете осталось два расклада."""
+    try:
+        await bot.send_message(
+            TWO_READINGS_LEFT_TEXT,
+            user_id=user_id,
+            keyboard=make_unlimited_offer_kb(),
+            format='html',
+        )
+    except Exception as e:
+        logging.error(f"Error sending two-readings-left offer: {e}", exc_info=True)
 
 
 def make_tarologist_contact_kb() -> "buttons.KeyboardBuilder":
@@ -422,12 +459,19 @@ async def handle_check_payment(cb: aiomax.Callback, cursor: fsm.FSMCursor):
                     format='html'
                 )
             else:
-                await bot.send_message(
+                success_text = (
                     f"✅ <b>Оплата прошла успешно!</b>\n\n"
                     f"Пакет «{package_name}» активирован.\n\n"
-                    "Можешь продолжать гадать! Напиши свой вопрос в чат.",
+                    "Можешь продолжать гадать! Напиши свой вопрос в чат."
+                )
+                if package.get('id') in SPREAD_PACKAGE_IDS:
+                    success_text, keyboard = await spread_pack_success(user_id, success_text)
+                else:
+                    keyboard = make_back_to_menu_kb()
+                await bot.send_message(
+                    success_text,
                     user_id=user_id,
-                    keyboard=make_back_to_menu_kb(),
+                    keyboard=keyboard,
                     format='html'
                 )
             cursor.clear()

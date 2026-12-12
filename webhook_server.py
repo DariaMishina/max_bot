@@ -244,6 +244,8 @@ async def yookassa_webhook_handler(request: Request) -> Response:
                 is_consultation_package,
                 build_consultation_success_text,
                 make_tarologist_contact_kb,
+                spread_pack_success,
+                SPREAD_PACKAGE_IDS,
             )
 
             if is_consultation_package(package):
@@ -258,7 +260,10 @@ async def yookassa_webhook_handler(request: Request) -> Response:
                     f"{email_text}"
                     f"🔮 Можешь начинать гадать! Используй команду /divination или выбери гадание из меню."
                 )
-                kb = make_back_to_menu_kb()
+                if package_id in SPREAD_PACKAGE_IDS:
+                    success_text, kb = await spread_pack_success(user_id, success_text)
+                else:
+                    kb = make_back_to_menu_kb()
 
             await _send_message_direct(
                 user_id, success_text, keyboard=kb, payment_id=payment_id
