@@ -709,6 +709,22 @@ input[type="checkbox"] {
   border-color: #b7758e;
   color: var(--error);
 }
+.last-free-offer {
+  margin: 8px 0 28px;
+  padding: 22px 20px;
+  border: 1px solid var(--gold);
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 100% 0, #5b3e7566 0, transparent 55%),
+    #322443;
+}
+.last-free-offer h2 {
+  margin: 0 0 8px;
+  font-size: 1.45rem;
+}
+.last-free-offer p {
+  margin: 0 0 16px;
+}
 .reading-question {
   color: var(--ink);
   font-weight: 400;

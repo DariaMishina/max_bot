@@ -175,6 +175,21 @@ async def generate(payload, cards, history=None):
     return await call_deepseek([{'role': 'user', 'content': prompt}], system, format_output=False)
 
 
+async def _notify_webapp_last_free(user_id):
+    """One chat note when the last free reading was spent inside the webapp."""
+    from main.botdef import bot
+    from keyboards.pay import make_payment_kb
+    text = (
+        "<b>Бесплатные расклады закончились.</b>\n\n"
+        "Уточнения к этому раскладу ещё можно задать в приложении. "
+        "Новый расклад — через пакет."
+    )
+    try:
+        await bot.send_message(text, user_id=user_id, keyboard=make_payment_kb(), format='html')
+    except Exception:
+        logging.exception('Could not send webapp paywall for user %s', user_id)
+
+
 async def _note_last_free_reading(user_id):
     """Start the purchase series at the moment the last free reading is spent."""
     from main.database import mark_paywall_reached
@@ -247,6 +262,7 @@ async def perform(operation_id):
     cards = None
     free_remaining_after = None
     two_readings_left = False
+    webapp_paywall = False
     try:
         async with pool.acquire() as conn, conn.transaction():
             op = await conn.fetchrow(f"SELECT * FROM {table('webapp_operations')} WHERE id=$1 FOR UPDATE SKIP LOCKED", operation_id)
@@ -294,6 +310,11 @@ async def perform(operation_id):
                 await conn.execute(f"UPDATE {table('user_balances')} SET {debit} total_divinations_used=total_divinations_used+1,updated_at=now() WHERE user_id=$1", uid)
                 if use == 'free':
                     free_remaining_after = int(balance['free_divinations_remaining'] or 0) - 1
+                    webapp_paywall = (
+                        free_remaining_after == 0
+                        and int(balance['paid_divinations_remaining'] or 0) == 0
+                        and payload.get('delivery') != 'chat'
+                    )
                 elif use == 'paid' and int(balance['paid_divinations_remaining'] or 0) - 1 == 2:
                     two_readings_left = True
                 if payload.get('delivery') == 'chat':
@@ -311,9 +332,11 @@ async def perform(operation_id):
             completed = (uid, result_id, payload, answer, free_remaining_after)
     except asyncio.CancelledError:
         two_readings_left = False
+        webapp_paywall = False
         raise  # Transaction rolled back; queued operation will resume after restart.
     except Exception as error:
         two_readings_left = False
+        webapp_paywall = False
         message = str(error) if isinstance(error, ServiceError) else 'Не удалось получить ответ. Расклад не списан; попробуйте снова.'
         logging.exception('WebApp operation failed: %s', operation_id)
         await Database.execute_query(f"UPDATE {table('webapp_operations')} SET status='failed',error=$2,completed_at=now() WHERE id=$1 AND status='queued'", operation_id, message)
@@ -322,6 +345,8 @@ async def perform(operation_id):
     if completed and completed[2].get('delivery') == 'chat' and os.getenv('WEBAPP_DEMO') != 'true':
         # The reading is already committed. Deliver it into the same dialog as the question.
         await _deliver_to_chat(completed, cards)
+    elif completed and webapp_paywall and os.getenv('WEBAPP_DEMO') != 'true':
+        await _notify_webapp_last_free(completed[0])
     if completed and two_readings_left and os.getenv('WEBAPP_DEMO') != 'true':
         from handlers.pay import notify_two_readings_left
         await notify_two_readings_left(completed[0])
