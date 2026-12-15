@@ -32,6 +32,15 @@ LEGACY_WEBAPP_ROUTES = {
 
 
 @web.middleware
+async def asset_revalidation(request, handler):
+    """The WebView keeps /assets/*.css and *.js by URL. These files must revalidate."""
+    response = await handler(request)
+    if request.path.startswith('/assets/') and request.path.endswith(('.css', '.js')):
+        response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+@web.middleware
 async def security(request, handler):
     if not request.path.startswith('/api/webapp/'):
         return await handler(request)
@@ -326,6 +335,7 @@ async def lifecycle(app):
 
 
 def install(app, *, include_index=False):
+    app.middlewares.append(asset_revalidation)
     app.middlewares.append(security)
     app.cleanup_ctx.append(lifecycle)
     routes = [web.get('/api/webapp/catalog', catalog), web.get('/api/webapp/me', me),

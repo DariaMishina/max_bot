@@ -63,9 +63,17 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_index_is_served_with_the_api(self):
         page=await self.client.get('/')
         script=await self.client.get('/assets/app.js')
+        css=await self.client.get('/assets/style.css')
         self.assertEqual(page.status,200)
-        self.assertIn('Сфера Таро', await page.text())
+        html=await page.text()
+        self.assertIn('Сфера Таро', html)
+        self.assertIn('/assets/style.css?v=20261215-1', html)
+        self.assertIn('/assets/app.js?v=20261215-1', html)
+        self.assertEqual(page.headers['Cache-Control'], 'no-cache')
         self.assertEqual(script.status,200)
+        self.assertEqual(script.headers['Cache-Control'], 'no-cache')
+        self.assertEqual(css.status,200)
+        self.assertEqual(css.headers['Cache-Control'], 'no-cache')
 
     async def test_xtunnel_origin_is_accepted(self):
         origin='https://01a0ba9c-b091-79dc-9a97-07e3b1eba847.tunnel4.com'
