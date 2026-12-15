@@ -180,9 +180,9 @@ async def _notify_webapp_last_free(user_id):
     from main.botdef import bot
     from keyboards.pay import make_payment_kb
     text = (
-        "<b>Бесплатные расклады закончились.</b>\n\n"
-        "Уточнения к этому раскладу ещё можно задать в приложении. "
-        "Новый расклад — через пакет."
+        "<b>Место для новых вопросов</b>\n\n"
+        "К этому раскладу ещё можно вернуться с уточнением в приложении. "
+        "Следующий вопрос откроется с новым набором раскладов."
     )
     try:
         await bot.send_message(text, user_id=user_id, keyboard=make_payment_kb(), format='html')

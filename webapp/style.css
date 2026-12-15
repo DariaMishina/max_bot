@@ -710,20 +710,35 @@ input[type="checkbox"] {
   color: var(--error);
 }
 .last-free-offer {
-  margin: 4px 0 8px;
+  margin: 8px 0 32px;
+  padding: 26px 22px 22px;
+  border: 1px solid #8d7348;
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 85% 0, #6a4d8688 0, transparent 58%),
+    linear-gradient(165deg, #3d2c56, #241b34);
+}
+.last-free-offer .eyebrow {
+  margin-bottom: 10px;
 }
 .last-free-offer h2 {
-  margin: 0 0 14px;
-  font-size: 1.9rem;
+  margin: 0 0 12px;
+  font-size: 2rem;
   letter-spacing: -0.03em;
   line-height: 1.15;
 }
 .last-free-offer p {
   margin: 0 0 18px;
 }
+.last-free-offer .reading-reassurance {
+  margin: 16px 0 0;
+}
 .last-free-offer .primary {
   border-radius: 999px;
   min-height: 54px;
+}
+.reading-reassurance {
+  text-align: center;
 }
 .reading-question {
   color: var(--ink);
@@ -967,7 +982,7 @@ dialog .icon-button {
     font-size: 2.05rem;
   }
   .last-free-offer h2 {
-    font-size: 1.7rem;
+    font-size: 1.75rem;
   }
   .hero {
     padding: 25px 20px;

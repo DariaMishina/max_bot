@@ -522,9 +522,10 @@ async function reading(id, version) {
   if (version !== routeVersion) return;
   currentReading = value;
   track("result");
+  const reassurance = `<p class="hint reading-reassurance">Карты помогают увидеть варианты.<br>Решение всегда остаётся за вами.</p>`;
   const lastFreeOffer = value.last_free
-    ? `<section class="last-free-offer"><h2>Бесплатные расклады закончились</h2><p>Уточнения к этому раскладу ещё можно задать. Новый расклад — через пакет.</p><a class="primary wide" href="#shop">Выбрать пакет</a></section>`
-    : "";
+    ? `<section class="last-free-offer"><p class="eyebrow">Продолжим знакомство</p><h2>Место для новых вопросов</h2><p>К этому раскладу ещё можно вернуться с уточнением. Следующий вопрос откроется с новым набором раскладов.</p><a class="primary wide" href="#shop">Выбрать пакет</a>${reassurance}</section>`
+    : reassurance;
   screen.innerHTML =
     back("history") +
     heading(
@@ -539,7 +540,7 @@ async function reading(id, version) {
       : (catalog.hexagrams[value.selected_cards[0]]?.image
           ? `<img class="hexagram-image" src="${e(catalog.hexagrams[value.selected_cards[0]].image)}" alt="${e(catalog.hexagrams[value.selected_cards[0]]?.name || "Гексаграмма")}">`
           : "")) +
-    `<article class="reading-body">${readingMarkup(value.interpretation, value)}</article><div class="reading-end" aria-hidden="true">— ✧ —</div>${lastFreeOffer}<p class="hint" style="text-align:center">Карты помогают увидеть варианты.<br>Решение всегда остаётся за вами.</p><section class="section"><h2>Уточним ваш расклад</h2>${value.followups.map((item) => `<div class="followup"><strong>${e(item.question)}</strong><div class="reading-body">${readingMarkup(item.answer, value)}</div></div>`).join("")}${value.remaining ? `<label class="field" for="followup">Что хочется понять глубже?</label><textarea id="followup" maxlength="1000" placeholder="Задайте уточняющий вопрос"></textarea><p class="hint">Осталось уточнений: ${value.remaining}</p><button id="ask" class="primary wide">Задать уточнение</button>` : '<p class="muted">Все уточнения использованы. Вы можете начать новый расклад.</p>'}</section>
+    `<article class="reading-body">${readingMarkup(value.interpretation, value)}</article><div class="reading-end" aria-hidden="true">— ✧ —</div>${lastFreeOffer}<section class="section"><h2>Уточним ваш расклад</h2>${value.followups.map((item) => `<div class="followup"><strong>${e(item.question)}</strong><div class="reading-body">${readingMarkup(item.answer, value)}</div></div>`).join("")}${value.remaining ? `<label class="field" for="followup">Что хочется понять глубже?</label><textarea id="followup" maxlength="1000" placeholder="Задайте уточняющий вопрос"></textarea><p class="hint">Осталось уточнений: ${value.remaining}</p><button id="ask" class="primary wide">Задать уточнение</button>` : '<p class="muted">Все уточнения использованы. Вы можете начать новый расклад.</p>'}</section>
  <section class="section"><h2>Сохранить для себя</h2><label class="form-check"><input type="checkbox" id="favorite" ${value.favorite ? "checked" : ""}> В избранное</label><label class="field" for="note">Личная заметка</label><textarea id="note" maxlength="4000" placeholder="Что произошло потом?">${e(value.note)}</textarea><button id="save-note" class="secondary wide">Сохранить заметку</button></section><div class="actions"><a class="primary" href="#spread">Новый расклад</a><a class="secondary" href="#history">В историю</a></div>`;
   bind("#back", () => go("history"));
   zoomCards();

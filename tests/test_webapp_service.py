@@ -255,8 +255,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
              patch.object(bot, 'send_message', AsyncMock()) as send:
             reading = await self.complete()
         self.assertEqual(send.await_count, 1)
-        self.assertIn('Бесплатные расклады закончились', send.call_args.args[0])
-        self.assertIn('Уточнения к этому раскладу', send.call_args.args[0])
+        self.assertIn('Место для новых вопросов', send.call_args.args[0])
+        self.assertIn('вернуться с уточнением', send.call_args.args[0])
+        self.assertNotIn('через пакет', send.call_args.args[0])
+        self.assertNotIn('закончились', send.call_args.args[0])
         payloads = [button.payload for row in send.call_args.kwargs['keyboard'].buttons for button in row]
         self.assertIn('pay_3_spreads', payloads)
         self.assertTrue(reading['last_free'])
