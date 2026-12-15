@@ -178,12 +178,9 @@ async def generate(payload, cards, history=None):
 async def _notify_webapp_last_free(user_id):
     """One chat note when the last free reading was spent inside the webapp."""
     from main.botdef import bot
+    from handlers.divination import _build_free_divinations_hint
     from keyboards.pay import make_payment_kb
-    text = (
-        "<b>Место для новых вопросов</b>\n\n"
-        "К этому раскладу ещё можно вернуться с уточнением в приложении. "
-        "Следующий вопрос откроется с новым набором раскладов."
-    )
+    text = _build_free_divinations_hint(0, was_free=True).strip()
     try:
         await bot.send_message(text, user_id=user_id, keyboard=make_payment_kb(), format='html')
     except Exception:

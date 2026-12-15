@@ -524,7 +524,7 @@ async function reading(id, version) {
   track("result");
   const reassurance = `<p class="hint reading-reassurance">Карты помогают увидеть варианты.<br>Решение всегда остаётся за вами.</p>`;
   const lastFreeOffer = value.last_free
-    ? `<section class="last-free-offer"><p class="eyebrow">Продолжим знакомство</p><h2>Место для новых вопросов</h2><p>К этому раскладу ещё можно вернуться с уточнением. Следующий вопрос откроется с новым набором раскладов.</p><a class="primary wide" href="#shop">Выбрать пакет</a>${reassurance}</section>`
+    ? `<section class="last-free-offer"><h2>Это был последний бесплатный расклад</h2><p>Чтобы гадать дальше — выбери пакет</p><a class="primary wide" href="#shop">Выбрать пакет</a>${reassurance}</section>`
     : reassurance;
   screen.innerHTML =
     back("history") +
